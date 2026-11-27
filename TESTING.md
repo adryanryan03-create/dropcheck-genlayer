@@ -57,3 +57,37 @@ independent validators could reproduce exactly.
 - URLs longer than 512 characters → reverts.
 - `get_drop("99")` with no such record → reverts: "Drop not found".
   Note that view ids are strings: `get_drop("0")`, not `get_drop(0)`.
+
+## v2 — re-verification and change detection
+
+Deploy `drop_check_v2.py` instead of `drop_check.py` (same runner
+header rule). Live v2 deployment used for the runs below:
+`0xCD24Cbe4188Ed138a67c7e6763B4013c830FFf30`.
+
+1. Seed as in the happy path above (`https://hooja.fun`,
+   `https://testnet.buzzchain.xyz`). Expected: `get_drop_count()`
+   returns `2`, and `get_drop("0")` additionally shows `checks = 1`
+   and `last_status = "VERIFIED"`. `get_history_count("0")` returns
+   `0`.
+2. Re-check a record:
+
+   ```
+   recheck_drop("0")
+   ```
+
+   Expected: the transaction finalizes, `get_drop("0")` shows
+   `checks = 2`, `get_history_count("0")` returns `1`, and
+   `get_history_entry("0")` returns the re-check outcome —
+   `status` `UNCHANGED` with empty `changed_fields` if the consensus
+   re-extraction matches the stored terms, or `CHANGED` with the
+   differing field names, in which case `get_drop("0")` also returns
+   the updated terms and `last_status = "CHANGED"`.
+   (On the live v2 deployment this re-check returned `CHANGED`:
+   `deadline_or_launch` `December 1st` → `December 1, 2026` and
+   `eligibility_summary` `NOT_STATED` → `Mint is open to everyone.`)
+3. Failure cases:
+   - `recheck_drop("99")` → reverts: "Drop not found".
+   - `get_history_entry("99")` → reverts: "History entry not found".
+   - If the page behind a record stops naming a project, the
+     re-check reverts ("Re-check failed: the page no longer names a
+     project") and the stored record and history are left untouched.
