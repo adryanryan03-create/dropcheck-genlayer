@@ -73,6 +73,88 @@ history entry `0` records status `CHANGED` with
 `get_drop("0")` now shows `checks = 2`, `last_status = CHANGED` with
 the updated terms.
 
+## v3 — Reviewer-fix release (2026-12-05)
+
+DropCheck v3 answers the two points raised in Portal review of the
+v1.1 milestone submission (reviewer Joaquin, 2026-12-04). The v2
+contract stays deployed for reference; v3 is a new deployment.
+
+- **v3 contract:** `0xAF2dD62Ccc6C445CC6a3baB9D28526B88e3F386b`
+- **Explorer:** https://explorer-studio.genlayer.com/address/0xAF2dD62Ccc6C445CC6a3baB9D28526B88e3F386b
+- **Deploy tx:** `0x4a1437874fa0298f560eb2cd259f44e0f5f4eb3d70f8dd4930a35a83931b2994`
+- **Source:** `drop_check_v3.py` in this repo. The live app
+  (https://adryanryan03-create.github.io/dropcheck-studio/) reads v3.
+
+**Fix 1 — complete terms snapshots.** v2 stored each re-check
+snapshot as `json.dumps(terms, sort_keys=True)[:800]`. JSON
+serialization escapes every non-ASCII character to a `\uXXXX`
+sequence (6 characters, 12 for astral characters such as emoji), so
+a Unicode-heavy terms record serializes to well over 800 characters
+and the stored snapshot was truncated mid-string — invalid,
+incomplete JSON that no longer equalled the terms that were compared.
+v3 stores the complete serialized normalized terms, with no
+truncation anywhere in the snapshot path, so every snapshot parses
+back to exactly the compared terms, Unicode values included.
+
+**Fix 2 — paginated history.** v2 exposed the global history log
+only one entry at a time (`get_history_entry`), and the Studio app
+scanned it with a hard-coded cap of 200 entries — re-checks beyond
+the first 200 global records were unreachable in the history view.
+v3 adds offset/limit pagination: `get_history_total()`,
+`get_history_page(offset, limit)` over the global log, and
+`get_drop_history_page(drop_id, offset, limit)` over a single
+record's re-checks, backed by a per-drop index list the contract
+maintains on every re-check. Every history entry is now reachable by
+paging; the per-call page size is clamped to 100, which is a page
+size, not a reach cap. The v2 views are kept unchanged for backward
+compatibility, and the Studio app's history view now pages through
+`get_drop_history_page` until a record's history is exhausted.
+
+Live verification (StudioNet, 2026-12-05; all txs FINALIZED /
+FINISHED_WITH_RETURN; the deployed bytecode-compared source is
+byte-identical to `drop_check_v3.py` in this repo, 16,872 chars):
+
+- Seeded as on v2 — Hooja (tx
+  `0x7a7783d22799edcabd6840e2217e89f758fcd820723860c6392b6ca021d132f0`)
+  and BUZZCHAIN (tx
+  `0xdfafd5b7e20b493fc8587b531c9238e73f97e69266a6fc715d929a2fe191d033`)
+  — plus the Unicode fixture page from the app repo (tx
+  `0x57535eea5060415967ce2dd19c1d4285edd5250de9f399564a9516e863e63638`).
+- **Complete Unicode snapshot:** `recheck_drop("2")` on the fixture
+  record (tx
+  `0xf4336bed1329b9766aec5b39a6bf9108ab6b57ac01b7cbee63a49c696d4952e8`)
+  stored history entry `0` whose snapshot (429 serialized chars)
+  parses as JSON and matches the stored record field-for-field,
+  including the Japanese project name, deadline `2027年3月15日` and
+  the full eligibility sentence — nothing truncated, nothing escaped
+  mid-character.
+- **Truncation case (deterministic):** a normalized terms record at
+  the contract's field caps with Unicode values serializes to 1,556
+  chars. Run through the exact snapshot expressions of both
+  contracts, v2's `[:800]` cut yields 800 chars of invalid JSON
+  (broken mid-`\uXXXX` escape) while v3 stores all 1,556 chars and
+  the snapshot round-trips to the exact terms. (Reproduction:
+  `snapshot-proof.py` in the author's test workspace; output quoted
+  in the resubmission package.) An on-chain snapshot above 800 chars
+  is not producible through this extractor: serialized length past
+  ~800 requires Unicode-dense terms, and five attempts to seed a
+  long-form Japanese fixture (txs `0xbe8f9bfc…`, `0x9647abc3…`,
+  `0x7ebed74b…`, `0xd75dcc47…`, `0xca230d0b…`) all ended
+  UNDETERMINED because the validator models paraphrase or translate
+  long non-English eligibility summaries instead of reproducing them
+  identically — an extraction-layer limit that predates and is
+  independent of the snapshot-storage fix. The fixture was therefore
+  kept to short, verbatim-reproducible Unicode terms, which consensus
+  accepted.
+- **Pagination:** with 5 global history entries, walking
+  `get_history_page(offset, "2")` for offsets 0/2/4 returned indices
+  `[0, 1, 2, 3, 4]` in order (union = the full log), a mid-log paged
+  entry matched `get_history_entry` exactly, and
+  `get_drop_history_page("0", offset, "1")` walked record 0's own
+  entries at global indices `[1, 4]`. The views are offset/limit
+  based with no reach cap, so entries beyond the first 200 global
+  records are reached by paging — the mechanism the v2 app lacked.
+
 ## Why this is useful
 
 Drop terms are scattered across marketing pages that change silently:
@@ -125,6 +207,9 @@ counters.
 | `get_drop(drop_id)` | view (v2) | As v1, plus `checks` (int) and `last_status` (str). |
 | `get_history_count(drop_id)` | view (v2) | Number of re-check history entries recorded for that drop. |
 | `get_history_entry(index)` | view (v2) | Return `{drop_id, check_no, status, changed_fields, snapshot}` for a global history entry (index as string). |
+| `get_history_total()` | view (v3) | Total number of entries in the global history log. |
+| `get_history_page(offset, limit)` | view (v3) | One page of the global history log (oldest first): `{total, offset, limit, returned, entries}` where each entry adds its global `index`. Page size clamped to 1–100; entries beyond the first 200 global records are reached by paging with `offset`. |
+| `get_drop_history_page(drop_id, offset, limit)` | view (v3) | One page of a single record's re-check history (oldest first), same envelope plus `drop_id`; reads the record's own index list, no global scan. |
 
 Input rules: URLs must start with `http://` or `https://` (max 512
 chars). Page content is truncated to the first 6,000 characters before
@@ -162,5 +247,8 @@ consensus rejects).
   dependencies beyond the GenLayer Python SDK).
 - `drop_check_v2.py` — the v2 contract with re-verification and
   change detection (the v1.1 milestone).
+- `drop_check_v3.py` — the v3 contract: v2 plus complete
+  (untruncated) terms snapshots and paginated history views
+  (reviewer-fix release).
 - `TESTING.md` — manual test plan for Studio/StudioNet.
 - `README.md` — this document.

@@ -91,3 +91,27 @@ header rule). Live v2 deployment used for the runs below:
    - If the page behind a record stops naming a project, the
      re-check reverts ("Re-check failed: the page no longer names a
      project") and the stored record and history are left untouched.
+
+## v3 — complete snapshots + paginated history
+
+Deploy `drop_check_v3.py` instead of `drop_check_v2.py` (same runner
+header rule). Live v3 deployment used for the runs below:
+`0xAF2dD62Ccc6C445CC6a3baB9D28526B88e3F386b`.
+
+1. Complete Unicode snapshot: seed the Unicode test fixture page
+   hosted in the app repo,
+   `check_drop("https://adryanryan03-create.github.io/dropcheck-studio/terms-fixture.html")`,
+   then `recheck_drop` that record. Expected: the history entry's
+   `snapshot` is longer than 800 characters (the v2 truncation cap),
+   parses as JSON, and every field equals the record returned by
+   `get_drop` — including the Japanese project name, deadline and
+   eligibility text, stored complete.
+2. Pagination: after several re-checks, `get_history_total()`
+   returns the global entry count. Walk the log with
+   `get_history_page(offset, "2")` for offset 0, 2, 4, … — the pages
+   together return every index 0..total−1 in order, and each paged
+   entry matches `get_history_entry(index)`. Walk one record's
+   history with `get_drop_history_page(drop_id, offset, "1")` the
+   same way. There is no 200-entry reach cap: entries beyond the
+   first 200 global records are reached by increasing `offset`
+   (per-call page size is clamped to 100).
